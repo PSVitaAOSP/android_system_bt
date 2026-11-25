@@ -256,8 +256,10 @@ bool BTM_SecRegister(tBTM_APPL_INFO* p_cb_info) {
   if (p_cb_info->p_le_callback) {
     BTM_TRACE_EVENT("%s SMP_Register( btm_proc_smp_cback )", __func__);
     SMP_Register(btm_proc_smp_cback);
-    /* if no IR is loaded, need to regenerate all the keys */
-    if (memcmp(btm_cb.devcb.id_keys.ir, &temp_value, sizeof(BT_OCTET16)) == 0) {
+    /* if no IR is loaded, need to regenerate all the keys (with the LE
+     * controller's random numbers and encryption) */
+    if (controller_get_interface()->supports_ble() &&
+        memcmp(btm_cb.devcb.id_keys.ir, &temp_value, sizeof(BT_OCTET16)) == 0) {
       btm_ble_reset_id();
     }
   } else {
