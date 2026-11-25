@@ -1335,7 +1335,7 @@ void bta_ag_sco_conn_rsp(tBTA_AG_SCB* p_scb,
     /* When HS initiated SCO, it cannot be WBS. */
 #if (BTM_SCO_HCI_INCLUDED == TRUE)
     /* Configure the transport being used */
-    BTM_ConfigScoPath(resp.input_data_path, bta_ag_sco_read_cback, NULL, TRUE);
+    BTM_ConfigScoPath(ESCO_DATA_PATH_HCI, bta_ag_sco_read_cback, NULL, TRUE);
 #endif
   }
 
