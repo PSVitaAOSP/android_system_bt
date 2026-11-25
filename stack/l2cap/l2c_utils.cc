@@ -87,8 +87,10 @@ tL2C_LCB* l2cu_allocate_lcb(const RawAddress& p_bd_addr, bool is_bonding,
       p_lcb->id = 1; /* spec does not allow '0' */
       p_lcb->is_bonding = is_bonding;
       p_lcb->transport = transport;
-      p_lcb->tx_data_len =
-          controller_get_interface()->get_ble_default_data_packet_length();
+      /* The LE data length; a BR/EDR-only controller has none to give */
+      if (transport == BT_TRANSPORT_LE)
+        p_lcb->tx_data_len =
+            controller_get_interface()->get_ble_default_data_packet_length();
       p_lcb->le_sec_pending_q = fixed_queue_new(SIZE_MAX);
 
       if (transport == BT_TRANSPORT_LE) {
