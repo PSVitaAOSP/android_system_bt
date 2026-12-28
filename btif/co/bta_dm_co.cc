@@ -26,6 +26,19 @@
 #include "bte_appl.h"
 #include "btif_dm.h"
 #include "osi/include/osi.h"
+#if (BTM_SCO_HCI_INCLUDED == TRUE)
+#include <errno.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <stddef.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include "bta_dm_ci.h"
+#include "hcidefs.h"
+#include "osi/include/allocator.h"
+#include "osi/include/log.h"
+#endif
 
 tBTE_APPL_CFG bte_appl_cfg = {
     BTA_LE_AUTH_REQ_SC_MITM_BOND,  // Authentication requirements
@@ -165,98 +178,88 @@ void bta_dm_co_rmt_oob(const RawAddress& bd_addr) {
   bta_dm_ci_rmt_oob(result, bd_addr, p_c, p_r);
 }
 
-// REMOVE FOR BLUEDROID ?
+#if (BTM_SCO_HCI_INCLUDED == TRUE)
 
-#if (BTM_SCO_HCI_INCLUDED == TRUE) && (BTM_SCO_INCLUDED == TRUE)
+/*
+ * SCO audio over HCI, exchanged with the audio HAL as a stream of 16-bit 8 kHz mono PCM (the
+ * controller codes CVSD) on a Unix socket in the abstract namespace, as the A2DP HAL's (the HAL
+ * runs without the bluetooth group). The remote's packets pace both directions: each one
+ * received goes to the HAL and is answered with one to send, as many of the HAL's bytes as it
+ * carries, silence for what the HAL has not written. Nothing here blocks the stack's thread.
+ */
+#define SCO_AUDIO_SOCKET "bluedroid.sco_audio"
+/* Room in front of an outgoing packet for the HCI SCO header */
+#define SCO_OUT_OFFSET 8
 
-/*******************************************************************************
- *
- * Function         btui_sco_codec_callback
- *
- * Description      Callback for btui codec.
- *
- *
- * Returns          void
- *
- ******************************************************************************/
-static void btui_sco_codec_callback(uint16_t event, uint16_t sco_handle) {
-  bta_dm_sco_ci_data_ready(event, sco_handle);
-}
+static int sco_listen_fd = -1;
+static int sco_fd = -1;
+static uint16_t sco_handle;
+static uint16_t sco_event;
+static BT_HDR* sco_out;
 
-/*******************************************************************************
- *
- * Function         bta_dm_sco_co_open
- *
- * Description      This function is executed when a SCO connection is open.
- *
- *
- * Returns          void
- *
- ******************************************************************************/
-void bta_dm_sco_co_open(uint16_t handle, uint8_t pkt_size, uint16_t event) {
-  tBTUI_SCO_CODEC_CFG cfg;
+void bta_dm_sco_co_open(uint16_t handle, UNUSED_ATTR uint8_t pkt_size, uint16_t event) {
+  struct sockaddr_un addr;
+  socklen_t len = offsetof(struct sockaddr_un, sun_path) + 1 + strlen(SCO_AUDIO_SOCKET);
 
-  if (btui_cb.sco_hci) {
-    BTIF_TRACE_DEBUG("bta_dm_sco_co_open handle:%d pkt_size:%d", handle,
-                     pkt_size);
-    cfg.p_cback = btui_sco_codec_callback;
-    cfg.pkt_size = pkt_size;
-    cfg.cb_event = event;
-    /* open and start the codec */
-    btui_sco_codec_open(&cfg);
-    btui_sco_codec_start(handle);
+  sco_handle = handle;
+  sco_event = event;
+  memset(&addr, 0, sizeof(addr));
+  addr.sun_family = AF_UNIX;
+  memcpy(addr.sun_path + 1, SCO_AUDIO_SOCKET, strlen(SCO_AUDIO_SOCKET));
+  sco_listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+  if (sco_listen_fd < 0 || bind(sco_listen_fd, (struct sockaddr*)&addr, len) ||
+      listen(sco_listen_fd, 1)) {
+    LOG_ERROR(LOG_TAG, "%s: %s: %s", __func__, SCO_AUDIO_SOCKET, strerror(errno));
+    if (sco_listen_fd >= 0) close(sco_listen_fd);
+    sco_listen_fd = -1;
   }
 }
 
-/*******************************************************************************
- *
- * Function         bta_dm_sco_co_close
- *
- * Description      This function is called when a SCO connection is closed
- *
- *
- * Returns          void
- *
- ******************************************************************************/
 void bta_dm_sco_co_close(void) {
-  if (btui_cb.sco_hci) {
-    BTIF_TRACE_DEBUG("bta_dm_sco_co_close close codec");
-    /* close sco codec */
-    btui_sco_codec_close();
+  if (sco_fd >= 0) close(sco_fd);
+  sco_fd = -1;
+  if (sco_listen_fd >= 0) close(sco_listen_fd);
+  sco_listen_fd = -1;
+  osi_free_and_reset((void**)&sco_out);
+}
 
-    btui_cb.sco_hci = false;
+void bta_dm_sco_co_in_data(BT_HDR* p_buf, UNUSED_ATTR tBTM_SCO_DATA_FLAG status) {
+  uint8_t* p = (uint8_t*)(p_buf + 1) + p_buf->offset;
+  uint8_t len = p[2];
+  BT_HDR* out = (BT_HDR*)osi_calloc(sizeof(BT_HDR) + SCO_OUT_OFFSET + len);
+  uint8_t* d = (uint8_t*)(out + 1) + SCO_OUT_OFFSET;
+
+  out->offset = SCO_OUT_OFFSET;
+  out->len = len;
+  if (sco_fd < 0 && sco_listen_fd >= 0)
+    sco_fd = accept4(sco_listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
+  if (sco_fd >= 0) {
+    bool gone = send(sco_fd, p + HCI_SCO_PREAMBLE_SIZE, len, MSG_NOSIGNAL) < 0 &&
+                errno != EAGAIN;
+
+    if (!gone) {
+      ssize_t got = recv(sco_fd, d, len, 0);
+
+      gone = got == 0 || (got < 0 && errno != EAGAIN);
+    }
+    if (gone) {
+      LOG_INFO(LOG_TAG, "%s: the audio HAL left", __func__);
+      close(sco_fd);
+      sco_fd = -1;
+    }
   }
+  osi_free(p_buf);
+  osi_free(sco_out);
+  sco_out = out;
+  bta_dm_sco_ci_data_ready(sco_event, sco_handle);
 }
 
-/*******************************************************************************
- *
- * Function         bta_dm_sco_co_in_data
- *
- * Description      This function is called to send incoming SCO data to
- *                  application.
- *
- * Returns          void
- *
- ******************************************************************************/
-void bta_dm_sco_co_in_data(BT_HDR* p_buf) {
-  if (btui_cfg.sco_use_mic)
-    btui_sco_codec_inqdata(p_buf);
-  else
-    osi_free(p_buf);
+void bta_dm_sco_co_out_data(BT_HDR** p_buf) {
+  *p_buf = sco_out;
+  sco_out = NULL;
 }
 
-/*******************************************************************************
- *
- * Function         bta_dm_sco_co_out_data
- *
- * Description      This function is called to send SCO data over HCI.
- *
- * Returns          void
- *
- ******************************************************************************/
-void bta_dm_sco_co_out_data(BT_HDR** p_buf) { btui_sco_codec_readbuf(p_buf); }
-
-#endif /* (BTM_SCO_HCI_INCLUDED == TRUE) && (BTM_SCO_INCLUDED == TRUE)*/
+#endif /* BTM_SCO_HCI_INCLUDED == TRUE */
 
 /*******************************************************************************
  *

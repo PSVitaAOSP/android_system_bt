@@ -80,7 +80,6 @@ void btm_sco_flush_sco_data(uint16_t sco_inx) {
       osi_free(p_buf);
   }
 }
-}
 #else
 void btm_sco_flush_sco_data(UNUSED_ATTR uint16_t sco_inx) {}
 #endif
@@ -229,7 +228,7 @@ void btm_sco_check_send_pkts(uint16_t sco_inx) {
                     fixed_queue_length(p_ccb->xmit_data_q) + 1);
 #endif
 
-    HCI_SCO_DATA_TO_LOWER(p_buf);
+    bte_main_hci_send(p_buf, BT_EVT_TO_LM_HCI_SCO);
   }
 }
 #endif /* BTM_SCO_HCI_INCLUDED == TRUE */
@@ -297,6 +296,26 @@ void btm_route_sco_data(BT_HDR* p_msg) {
  *
  *
  ******************************************************************************/
+#if (BTM_SCO_HCI_INCLUDED == TRUE)
+/* SCO over HCI: routes the data to and from the caller. A controller that needs a vendor command
+ * to send its SCO to the host (BTM_SCO_HCI_VSC_OPCODE, BTM_SCO_HCI_VSC_PARAM in the device's
+ * bdroid_buildcfg.h) gets it here, before each SCO connection, after the stack's own HCI Reset. */
+tBTM_STATUS BTM_ConfigScoPath(esco_data_path_t path, tBTM_SCO_DATA_CB* p_sco_data_cb,
+                              UNUSED_ATTR tBTM_SCO_PCM_PARAM* p_pcm_param,
+                              UNUSED_ATTR bool err_data_rpt) {
+  btm_cb.sco_cb.sco_route = path;
+  btm_cb.sco_cb.p_data_cb = path == ESCO_DATA_PATH_HCI ? p_sco_data_cb : NULL;
+#ifdef BTM_SCO_HCI_VSC_OPCODE
+  if (path == ESCO_DATA_PATH_HCI) {
+    uint8_t param = BTM_SCO_HCI_VSC_PARAM;
+
+    BTM_VendorSpecificCommand(BTM_SCO_HCI_VSC_OPCODE, 1, &param, NULL);
+  }
+#endif
+  return BTM_SUCCESS;
+}
+#endif
+
 #if (BTM_SCO_HCI_INCLUDED == TRUE && BTM_MAX_SCO_LINKS > 0)
 tBTM_STATUS BTM_WriteScoData(uint16_t sco_inx, BT_HDR* p_buf) {
   tSCO_CONN* p_ccb = &btm_cb.sco_cb.sco_db[sco_inx];

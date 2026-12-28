@@ -19,6 +19,14 @@
 #include "base/logging.h"
 
 #include "device/include/esco_parameters.h"
+#include "bt_target.h"
+
+/* Where SCO audio goes: over HCI to the host, or the controller's PCM interface */
+#if (BTM_SCO_HCI_INCLUDED == TRUE)
+#define ESCO_DATA_PATH_DEFAULT ESCO_DATA_PATH_HCI
+#else
+#define ESCO_DATA_PATH_DEFAULT ESCO_DATA_PATH_PCM
+#endif
 
 static const enh_esco_params_t default_esco_parameters[ESCO_NUM_CODECS] = {
     // CVSD
@@ -46,8 +54,8 @@ static const enh_esco_params_t default_esco_parameters[ESCO_NUM_CODECS] = {
      .output_pcm_data_format = ESCO_PCM_DATA_FORMAT_2_COMP,
      .input_pcm_payload_msb_position = 0,
      .output_pcm_payload_msb_position = 0,
-     .input_data_path = ESCO_DATA_PATH_PCM,
-     .output_data_path = ESCO_DATA_PATH_PCM,
+     .input_data_path = ESCO_DATA_PATH_DEFAULT,
+     .output_data_path = ESCO_DATA_PATH_DEFAULT,
      .input_transport_unit_size = 0x00,
      .output_transport_unit_size = 0x00,
 #if (BTA_HFP_VERSION >= HFP_VERSION_1_7)
@@ -94,8 +102,8 @@ static const enh_esco_params_t default_esco_parameters[ESCO_NUM_CODECS] = {
      .output_pcm_data_format = ESCO_PCM_DATA_FORMAT_2_COMP,
      .input_pcm_payload_msb_position = 0,
      .output_pcm_payload_msb_position = 0,
-     .input_data_path = ESCO_DATA_PATH_PCM,
-     .output_data_path = ESCO_DATA_PATH_PCM,
+     .input_data_path = ESCO_DATA_PATH_DEFAULT,
+     .output_data_path = ESCO_DATA_PATH_DEFAULT,
      .input_transport_unit_size = 0x00,
      .output_transport_unit_size = 0x00,
      .max_latency_ms = 8,
@@ -129,8 +137,8 @@ static const enh_esco_params_t default_esco_parameters[ESCO_NUM_CODECS] = {
      .output_pcm_data_format = ESCO_PCM_DATA_FORMAT_2_COMP,
      .input_pcm_payload_msb_position = 0,
      .output_pcm_payload_msb_position = 0,
-     .input_data_path = ESCO_DATA_PATH_PCM,
-     .output_data_path = ESCO_DATA_PATH_PCM,
+     .input_data_path = ESCO_DATA_PATH_DEFAULT,
+     .output_data_path = ESCO_DATA_PATH_DEFAULT,
      .input_transport_unit_size = 0x00,
      .output_transport_unit_size = 0x00,
      .max_latency_ms = 13,
