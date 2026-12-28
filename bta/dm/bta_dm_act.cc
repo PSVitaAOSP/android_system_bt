@@ -42,6 +42,7 @@
 #include "btm_api.h"
 #include "btm_int.h"
 #include "btu.h"
+#include "device/include/controller.h"
 #include "gap_api.h" /* For GAP_BleReadPeerPrefConnParams */
 #include "l2c_api.h"
 #include "osi/include/log.h"
@@ -446,7 +447,7 @@ static void bta_dm_sys_hw_cback(tBTA_SYS_HW_EVT status) {
     /* If VSC multi adv commands are available, advertising will be initialized
      * when capabilities are read. If they are not avaliable, initialize
      * advertising here */
-    btm_ble_adv_init();
+    if (controller_get_interface()->supports_ble()) btm_ble_adv_init();
 #endif
 
     /* Earlier, we used to invoke BTM_ReadLocalAddr which was just copying the
